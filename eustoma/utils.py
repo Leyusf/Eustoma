@@ -35,7 +35,8 @@ def get_dot_graph(output, verbose=True):
             funcs.append(f)
             seen_set.add(f)
 
-    add_func(output.creator)
+    if output.creator is not None:
+        add_func(output.creator)
     txt += _dot_var(output, verbose)
 
     while funcs:
@@ -51,15 +52,18 @@ def get_dot_graph(output, verbose=True):
 def plot_dot_graph(output, verbose=True, to_file='graph.png'):
     dot_graph = get_dot_graph(output, verbose)
     tmp_dir = os.path.join(os.path.expanduser('~'), '.eustoma')
-    if not os.path.exists(tmp_dir):
-        os.mkdir(tmp_dir)
+    os.makedirs(tmp_dir, exist_ok=True)
     graph_path = os.path.join(tmp_dir, 'tmp_graph.dot')
-    with open(graph_path, "w") as f:
+    with open(graph_path, 'w') as f:
         f.write(dot_graph)
-    # 调用graphviz命令
-    extension = os.path.splitext(to_file)[1][1:]
-    cmd = u'dot {} -T {} -o {}'.format(graph_path, extension, to_file)
-    subprocess.run(cmd, shell=True)
+    # 调用 graphviz 的 dot 命令（用列表参数，路径含空格也能正常工作）
+    extension = os.path.splitext(to_file)[1][1:]  # 例如 'png'
+    try:
+        subprocess.run(['dot', graph_path, '-T', extension, '-o', to_file],
+                       check=True)
+    except FileNotFoundError:
+        raise RuntimeError('未找到 graphviz 的 dot 命令。'
+                           '请安装 Graphviz（https://graphviz.org/）并加入 PATH 后重试。')
 
 
 def sum_to(x, shape):
@@ -84,17 +88,17 @@ def sum_to(x, shape):
 
 
 def reshape_sum_backward(gy, x_shape, axis, keepdims):
-    """Reshape gradient appropriately for dezero.functions.sum's backward.
+    """Reshape gradient appropriately for eustoma.functions.sum's backward.
 
     Args:
-        gy (dezero.Variable): Gradient variable from the output by backprop.
+        gy (eustoma.Variable): Gradient variable from the output by backprop.
         x_shape (tuple): Shape used at sum function's forward.
         axis (None or int or tuple of ints): Axis used at sum function's
             forward.
         keepdims (bool): Keepdims used at sum function's forward.
 
     Returns:
-        dezero.Variable: Gradient variable which is reshaped appropriately
+        eustoma.Variable: Gradient variable which is reshaped appropriately
     """
     ndim = len(x_shape)
     tupled_axis = axis
@@ -147,7 +151,7 @@ cache_dir = os.path.join(os.path.expanduser('~'), '.eustoma')
 def get_file(url, file_name=None):
     """Download a file from the `url` if it is not in the cache.
 
-    The file at the `url` is downloaded to the `~/.dezero`.
+    The file at the `url` is downloaded to the `~/.eustoma`.
 
     Args:
         url (str): URL of the file.
@@ -161,8 +165,7 @@ def get_file(url, file_name=None):
         file_name = url[url.rfind('/') + 1:]
     file_path = os.path.join(cache_dir, file_name)
 
-    if not os.path.exists(cache_dir):
-        os.mkdir(cache_dir)
+    os.makedirs(cache_dir, exist_ok=True)
 
     if os.path.exists(file_path):
         return file_path
@@ -183,10 +186,11 @@ def pair(x):
     if isinstance(x, int):
         return (x, x)
     elif isinstance(x, tuple):
-        assert len(x) == 2
+        if len(x) != 2:
+            raise ValueError('pair() 接受 int 或长度为 2 的 tuple，实际：{}'.format(x))
         return x
     else:
-        raise ValueError
+        raise ValueError('pair() 接受 int 或长度为 2 的 tuple，实际：{}'.format(type(x)))
 
 
 def get_deconv_outsize(size, k, s, p):

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eustoma"
+version = "0.1.0"
+description = "Eustoma：从零实现深度学习的教学框架（自动微分 + 推训全流程）"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "Eustoma" }]
+keywords = ["deep-learning", "autograd", "education", "training", "inference"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["numpy>=1.20"]
+
+[project.optional-dependencies]
+gpu = ["cupy-cuda12x"]
+plot = ["matplotlib", "Pillow", "graphviz"]
+test = ["Pillow"]
+
+[tool.setuptools]
+packages = ["eustoma"]
+
+[tool.setuptools.package-data]
+eustoma = ["../pretrain/*.npz"]

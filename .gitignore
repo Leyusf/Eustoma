@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# 测试与缓存
+.pytest_cache/
+.coverage
+
+# 用户缓存（数据集与下载文件）
+~/.eustoma/
+
+# IDE
+.idea/
+.vscode/
+
+# 临时文件
+*.dot
+graph.png
+
+# examples 运行产物（权重/损失快照，可重跑生成）
+examples/*.npz

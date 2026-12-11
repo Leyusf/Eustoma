@@ -1,4 +1,5 @@
 import heapq
+import math
 import weakref
 
 import numpy as np
@@ -12,7 +13,7 @@ try:
 
     array_types = (np.ndarray, cupy.ndarray)
 except ImportError:
-    array_types = (np.ndarray)
+    array_types = (np.ndarray,)
 
 
 def as_array(x, array_module=np):
@@ -22,18 +23,25 @@ def as_array(x, array_module=np):
 
 
 def as_variable(x):
+    """把标量 / ndarray 转成 Variable；None 保持原样（用于可选参数）。"""
     if isinstance(x, Variable):
         return x
-    return Variable(x)
+    if x is None:
+        return Variable(None)
+    return Variable(np.array(x))
 
 
 class Variable:
     __array_priority__ = 200  # 设定计算优先级
 
     def __init__(self, data, name=None):
-        if data is not None:
-            if not isinstance(data, array_types):
-                raise TypeError('{} if not supported'.format(type(data)))
+        if data is not None and not isinstance(data, array_types):
+            # 教学友好：允许直接传入 Python 标量 / list / tuple，
+            # 统一转成 ndarray（None 保留，用于 Layer 的惰性初始化）。
+            if isinstance(data, (list, tuple)) or np.isscalar(data):
+                data = np.array(data)
+            else:
+                raise TypeError('{} is not supported'.format(type(data)))
 
         self.name = name
         self.data = data
@@ -46,27 +54,33 @@ class Variable:
         self.generation = func.generation + 1
 
     def backward(self, retain_grad=False, create_graph=False):
+        """从自身出发沿计算图反向传播。
+
+        Args:
+            retain_grad (bool): 是否保留中间变量的梯度（默认 False，
+                计算完一个函数的输出梯度后立即释放，以节省内存）。
+            create_graph (bool): 是否在反向传播时构建计算图
+                （默认 False；置 True 可求高阶导数）。
+        """
         if self.grad is None:
             xp = eustoma.cuda.get_array_module(self.data)
             self.grad = Variable(xp.ones_like(self.data))
 
-        funcs = []
-        seen_set = set()
+        funcs = []        # 按 generation 排序的小顶堆
+        seen_set = set()  # 记录已入堆的函数，避免重复计算
 
-        def add_func(var):
-            if var not in seen_set:
-                heapq.heappush(funcs, (-var.generation, var.creator))
-                seen_set.add(var)  # 避免重复计算
-                # funcs.append(f)
-                # seen_set.add(f)
-                # funcs.sort(key=lambda x: x.generation)
+        def add_func(f):
+            if f not in seen_set:
+                heapq.heappush(funcs, (-f.generation, f))
+                seen_set.add(f)
 
-        add_func(self)
+        # 叶子变量（creator 为 None）没有可反向的路径，直接跳过
+        if self.creator is not None:
+            add_func(self.creator)
 
         while funcs:
-            f = heapq.heappop(funcs)[-1]
+            f = heapq.heappop(funcs)[1]
             gys = [output().grad for output in f.outputs]
-            # gys = [output.grad for output in f.outputs]
 
             with using_config('enable_backprop', create_graph):
                 gxs = f.backward(*gys)
@@ -74,11 +88,11 @@ class Variable:
                     gxs = (gxs,)
                 for x, gx in zip(f.inputs, gxs):
                     if x.grad is not None:
-                        x.grad += gx  # 避免重复计算时重置导数
+                        x.grad += gx  # 同一变量被多条路径使用，梯度累加
                     else:
                         x.grad = gx
-                    if x.creator:
-                        add_func(x)
+                    if x.creator is not None:
+                        add_func(x.creator)
 
             if not retain_grad:
                 for y in f.outputs:
@@ -152,6 +166,7 @@ class Variable:
             self.data = eustoma.cuda.as_numpy(self.data)
         elif self.data is not None and device == 'cuda':
             self.data = eustoma.cuda.as_cupy(self.data)
+        return self
 
     def unchain(self):
         self.creator = None
@@ -193,11 +208,14 @@ class Function:
     def backward(self, gys):
         raise NotImplementedError
 
-    def __eq__(self, other):
-        return True
+    def __lt__(self, other):
+        """供 heapq 使用：按 generation 比较两个函数的先后顺序。
 
-    def __hash__(self):
-        return hash(str(id(self)))
+        反向传播要求先处理 generation 更大的函数，因此入堆时
+        以 -generation 为第一关键字；当 generation 相同时用本方法
+        比较（此时顺序任意，不影响梯度累加的正确性）。
+        """
+        return self.generation < other.generation
 
 
 class Add(Function):
@@ -321,9 +339,15 @@ def pow(x, c):
 
 
 def rpow(x, c):
+    """常数为底的幂运算：计算 c ** x（c 是标量常数）。
+
+    利用恒等式 c ** x = exp(x * log(c)) 实现，
+    这样 c 不需要参与自动微分，只有 x 是可微变量。
+    """
     if isinstance(c, Variable):
         c = c.data
-    return Pow(x)(c)
+    log_c = math.log(c)  # c 是标量常数，直接取对数
+    return eustoma.functions.exp(x * log_c)
 
 
 class Parameter(Variable):

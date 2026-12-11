@@ -198,7 +198,7 @@ class GRU(GeneralRNNTemplate):
 
 class LSTM(GeneralRNNTemplate):
     """
-    GRU模型接受的输入格式是(batch, seq length, data)
+    LSTM模型接受的输入格式是(batch, seq length, data)
     return: (all_states, last_state)
     """
 
@@ -224,20 +224,25 @@ class VGGBlock:
 class VGG16(Model):
     def __init__(self):
         super(VGG16, self).__init__()
+        # 本实现是为 MNIST（28×28 单通道）训练的轻量 VGG：
+        # 特征提取 4 个 block，每个 block 2 层 3×3 卷积 + 1 次 2×2 池化，
+        # 特征图尺寸依次 28 → 14 → 7 → 3 → 1，通道数依次 16 → 32 → 64 → 128
         output_channels = [16, 32, 64, 128]
+        # 展平后的特征长度 = 128 通道 × 1 × 1 = 128
+        FC_HIDDEN = 640  # 全连接隐藏层宽度（与 pretrain/VGG16.npz 保持一致）
         blocks = []
         for output_channel in output_channels:
             blocks.append(VGGBlock(2, output_channel).block)
         self.blocks = Sequential(*blocks)
         self.mlp = Sequential(
             Flatten(),
-            Linear(128 * 5),
+            Linear(FC_HIDDEN),
             ReLU(),
             Dropout(),
-            Linear(128 * 5),
+            Linear(FC_HIDDEN),
             ReLU(),
             Dropout(),
-            Linear(10)
+            Linear(10)  # MNIST 10 类
         )
 
     def forward(self, x):

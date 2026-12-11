@@ -1,5 +1,7 @@
-import cupyx
+import math
+
 import numpy as np
+
 from eustoma import utils, cuda
 from eustoma.config import Config
 from eustoma.core import as_variable, Function, Variable
@@ -54,7 +56,7 @@ class Transpose(Function):
 
         axes_len = len(self.axes)
         inv_axes = tuple(np.argsort([ax % axes_len for ax in self.axes]))
-        return gy.transpose(gy, inv_axes)
+        return transpose(gy, inv_axes)
 
 
 class BroadcastTo(Function):
@@ -110,7 +112,11 @@ class MatMul(Function):
     def backward(self, gy):
         x, W = self.inputs
         gx = matmul(gy, W.T)
-        gW = matmul(x.T, gy)
+        if x.ndim == 1:
+            # 向量 x 矩阵：gW 是外积 x[:, None] * gy[None, :]
+            gW = matmul(x.reshape(1, -1).T, gy.reshape(1, -1))
+        else:
+            gW = matmul(x.T, gy)
         return gx, gW
 
 
@@ -163,7 +169,7 @@ class Log(Function):
     def backward(self, gy):
         x, = self.inputs
         if self.base is not None:
-            gx = 1 / (x * log(self.base)) * gy
+            gx = 1 / (x * math.log(self.base)) * gy
         else:
             gx = 1 / x * gy
         return gx
@@ -246,9 +252,9 @@ class GetItemGrad(Function):
         if xp is np:
             np.add.at(gx, self.slices, gy)
         else:
+            # 惰性导入：只有真正跑在 GPU 上时才需要 cupyx
+            import cupyx
             cupyx.scatter_add(gx, self.slices, gy)
-            # 新版本cupy没有scatter_add
-            # xp.scatter_add(gx, self.slices, gy)
         return gx
 
     def backward(self, ggx):
@@ -279,7 +285,7 @@ class SoftmaxCrossEntropy(Function):
         N = pred.shape[0]
         log_z = utils.logsumexp(pred, axis=1)
         log_p = pred - log_z
-        xp = cuda.get_array_module(labels.data)
+        xp = cuda.get_array_module(labels)
         log_p = log_p[xp.arange(N), labels.ravel()]
         y = -log_p.sum() / xp.float32(N)
         return y
@@ -287,11 +293,15 @@ class SoftmaxCrossEntropy(Function):
     def backward(self, gy):
         x, t = self.inputs
         N, CLS_NUM = x.shape
-        gy *= 1 / N
         y = softmax(x)
         xp = cuda.get_array_module(t.data)
-        t_one_hot = xp.eye(CLS_NUM, dtype=t.dtype)[t.data]
-        y = (y - t_one_hot) * gy
+        # 注意：one-hot 必须与输出 y 保持相同 dtype，
+        # 否则相减会把梯度提升成 float64
+        t_one_hot = xp.eye(CLS_NUM, dtype=x.dtype)[t.data]
+        # 显式用与 x 同 dtype 的标量做缩放；避免 gy *= 1/N 中
+        # float64 标量把梯度提升成 float64
+        scale = xp.array(1.0 / N, dtype=x.dtype)
+        y = (y - t_one_hot) * gy * scale
         return y
 
 
@@ -310,7 +320,7 @@ class Sigmoid(Function):
 
 class ReLU(Function):
     def forward(self, x):
-        xp = cuda.get_array_module(x.data)
+        xp = cuda.get_array_module(x)
         y = xp.maximum(x, 0.0)
         return y
 
@@ -322,41 +332,59 @@ class ReLU(Function):
 
 
 class Concat(Function):
+    def __init__(self, axis=0):
+        self.axis = axis
+
     def forward(self, *x):
         xp = cuda.get_array_module(x[0])
-        y = xp.concatenate(x)
+        y = xp.concatenate(x, axis=self.axis)
         return y
 
-    def backward(self, gys):
+    def backward(self, gy):
+        # 沿拼接轴切片，把梯度分还给每个输入
+        axis = self.axis if self.axis >= 0 else self.axis + self.inputs[0].ndim
         gxs = []
-        i = 0
+        offset = 0
         for x in self.inputs:
-            gxs.append(gys[i:i + len(x)])
-            i += len(x)
-        gxs = tuple(gxs)
-        return gxs
+            slices = [slice(None)] * gy.ndim
+            slices[axis] = slice(offset, offset + x.shape[axis])
+            gxs.append(gy[tuple(slices)])
+            offset += x.shape[axis]
+        return tuple(gxs)
 
 
 class Stack(Function):
+    def __init__(self, axis=0):
+        self.axis = axis
+
     def forward(self, *x):
         xp = cuda.get_array_module(x[0])
-        y = xp.stack(x)
+        y = xp.stack(x, axis=self.axis)
         return y
 
-    def backward(self, gys):
+    def backward(self, gy):
+        # 沿堆叠轴拆分梯度，再还原成每个输入的形状
+        axis = self.axis if self.axis >= 0 else self.axis + gy.ndim
         gxs = []
-        for gx in gys:
-            gxs.append(gx)
-        gxs = tuple(gxs)
-        return gxs
+        for i, x in enumerate(self.inputs):
+            slices = [slice(None)] * gy.ndim
+            slices[axis] = slice(i, i + 1)
+            gxs.append(gy[tuple(slices)].reshape(*x.shape))
+        return tuple(gxs)
 
 
-def stack(x):
-    return Stack()(*x)
+def stack(*x, axis=0):
+    # 兼容两种调用：stack(x1, x2, ...) 与 stack([x1, x2, ...])
+    if len(x) == 1 and isinstance(x[0], (list, tuple)):
+        x = tuple(x[0])
+    return Stack(axis)(*x)
 
 
-def concat(x):
-    return Concat()(*x)
+def concat(*x, axis=0):
+    # 兼容两种调用：concat(x1, x2, ...) 与 concat([x1, x2, ...])
+    if len(x) == 1 and isinstance(x[0], (list, tuple)):
+        x = tuple(x[0])
+    return Concat(axis)(*x)
 
 
 def relu(x):
@@ -426,11 +454,11 @@ def log(x):
 
 
 def log2(x):
-    return log(x) / log(Variable.repeat_like(2, x))
+    return Log(base=2)(x)
 
 
 def log10(x):
-    return log(x) / log(Variable.repeat_like(10, x))
+    return Log(base=10)(x)
 
 
 def sum_to(x, shape):
@@ -456,7 +484,8 @@ def reshape(x, shape):
 
 
 def transpose(x, axes=None):
-    if not isinstance(axes, list):
+    # 同时接受 list 与 tuple（如 x.transpose((1, 0))）
+    if not isinstance(axes, (list, tuple)):
         axes = None
     return Transpose(axes)(x)
 

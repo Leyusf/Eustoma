@@ -3,7 +3,6 @@ import gzip
 import tarfile
 import pickle
 import numpy as np
-import matplotlib.pyplot as plt
 from eustoma.transforms import Compose, Flatten, ToFloat, Normalize
 from eustoma.utils import get_file, cache_dir
 
@@ -13,7 +12,7 @@ class Dataset:
         self.train = train
         self.transform = transform
         self.label_transform = label_transform
-        # 默认不ransform
+        # 默认不 transform
         if self.transform is None:
             self.transform = lambda x: x
         if self.label_transform is None:
@@ -83,7 +82,9 @@ class MNIST(Dataset):
         super().__init__(train, transform, label_transform)
 
     def prepare(self):
-        url = 'http://yann.lecun.com/exdb/mnist/'
+        # 注意：原始镜像 http://yann.lecun.com/exdb/mnist/ 已下线（404）。
+        # 改用 PyTorch 官方托管镜像（内容与原始 MNIST 完全一致）。
+        url = 'https://ossci-datasets.s3.amazonaws.com/mnist/'
         train_files = {'target': 'train-images-idx3-ubyte.gz',
                        'label': 'train-labels-idx1-ubyte.gz'}
         test_files = {'target': 't10k-images-idx3-ubyte.gz',
@@ -108,6 +109,7 @@ class MNIST(Dataset):
         return labels
 
     def show(self, row=10, col=10):
+        import matplotlib.pyplot as plt  # 惰性导入：只有调用 show() 才需要 matplotlib
         H, W = 28, 28
         img = np.zeros((H * row, W * col))
         for r in range(row):
@@ -170,6 +172,7 @@ class CIFAR10(Dataset):
                     return np.array(data_dict[b'labels'])
 
     def show(self, row=10, col=10):
+        import matplotlib.pyplot as plt  # 惰性导入：只有调用 show() 才需要 matplotlib
         H, W = 32, 32
         img = np.zeros((H * row, W * col, 3))
         for r in range(row):
@@ -182,7 +185,7 @@ class CIFAR10(Dataset):
 
     @staticmethod
     def labels():
-        return {0: 'ariplane', 1: 'automobile', 2: 'bird', 3: 'cat', 4: 'deer', 5: 'dog', 6: 'frog', 7: 'horse',
+        return {0: 'airplane', 1: 'automobile', 2: 'bird', 3: 'cat', 4: 'deer', 5: 'dog', 6: 'frog', 7: 'horse',
                 8: 'ship', 9: 'truck'}
 
 
@@ -239,8 +242,21 @@ class CIFAR100(CIFAR10):
                                         'large natural outdoor scenes', 'large omnivores and herbivores',
                                         'medium-sized mammals', 'non-insect invertebrates', 'people', 'reptiles',
                                         'small mammals', 'trees', 'vehicles 1', 'vehicles 2']))
-        fine_labels = []
-        return fine_labels if label_type is 'fine' else coarse_labels
+        fine_labels = dict(enumerate(['apple', 'aquarium_fish', 'baby', 'bear', 'beaver', 'bed', 'bee',
+                                         'beetle', 'bicycle', 'bottle', 'bowl', 'boy', 'bridge', 'bus', 'butterfly',
+                                         'camel', 'can', 'castle', 'caterpillar', 'cattle', 'chair', 'chimpanzee',
+                                         'clock', 'cloud', 'cockroach', 'couch', 'crab', 'crocodile', 'cup',
+                                         'dinosaur', 'dolphin', 'elephant', 'flatfish', 'forest', 'fox', 'girl',
+                                         'hamster', 'house', 'kangaroo', 'keyboard', 'lamp', 'lawn_mower', 'leopard',
+                                         'lion', 'lizard', 'lobster', 'man', 'maple_tree', 'motorcycle', 'mountain',
+                                         'mouse', 'mushroom', 'oak_tree', 'orange', 'orchid', 'otter', 'palm_tree',
+                                         'pear', 'pickup_truck', 'pine_tree', 'plain', 'plate', 'poppy', 'porcupine',
+                                         'possum', 'rabbit', 'raccoon', 'ray', 'road', 'rocket', 'rose', 'sea',
+                                         'seal', 'shark', 'shrew', 'skunk', 'skyscraper', 'snail', 'snake', 'spider',
+                                         'squirrel', 'streetcar', 'sunflower', 'sweet_pepper', 'table', 'tank',
+                                         'telephone', 'television', 'tiger', 'tractor', 'train', 'trout', 'tulip',
+                                         'turtle', 'wardrobe', 'whale', 'willow_tree', 'wolf', 'woman', 'worm']))
+        return fine_labels if label_type == 'fine' else coarse_labels
 
 
 # =============================================================================
@@ -249,7 +265,9 @@ class CIFAR100(CIFAR10):
 class ImageNet(Dataset):
 
     def __init__(self):
-        NotImplemented
+        # 教学框架暂不内置 ImageNet 加载器（数据量大），
+        # 这里只保留标签表下载接口作为示例
+        raise NotImplementedError('ImageNet loader is not implemented yet')
 
     @staticmethod
     def labels():
@@ -261,7 +279,7 @@ class ImageNet(Dataset):
 
 
 # =============================================================================
-# Sequential datasets: SinCurve, Shapekspare
+# Sequential datasets: SinCurve, Shakespear
 # =============================================================================
 class SinCurve(Dataset):
 

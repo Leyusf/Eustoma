@@ -72,9 +72,8 @@ class Deconv2d(Function):
         gcol = xp.rollaxis(gcol, 3)
         y = col2im_array(gcol, img_shape, (KH, KW), self.stride, self.pad,
                          to_matrix=False)
-        # b, k, h, w
+        # 偏置按 (1, OC, 1, 1) 广播到输出上
         if b is not None:
-            self.no_bias = True
             y += b.reshape((1, b.size, 1, 1))
         return y
 
@@ -189,7 +188,7 @@ class Pooling2DWithIndexes(Function):
         self.kernel_size = mpool2d.kernel_size
         self.stride = mpool2d.stride
         self.pad = mpool2d.pad
-        self.input_shpae = mpool2d.inputs[0].shape
+        self.input_shape = mpool2d.inputs[0].shape
         self.dtype = mpool2d.inputs[0].dtype
         self.indexes = mpool2d.indexes
 
@@ -225,8 +224,8 @@ class AveragePooling(Function):
 
     def backward(self, gy):
         N, C, OH, OW = gy.shape
-        KW, KH = pair(self.kernel_size)
-        gy /= (KW * KH)
+        KH, KW = pair(self.kernel_size)  # 注意顺序：kernel_size=(KH, KW)
+        gy /= (KH * KW)
         gcol = broadcast_to(gy.reshape(-1), (KH, KW, N * C * OH * OW))
         gcol = gcol.reshape(KH, KW, N, C, OH, OW).transpose(2, 3, 0, 1, 4, 5)
         gx = col2im(gcol, self.input_shape, self.kernel_size, self.stride,

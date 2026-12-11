@@ -11,6 +11,7 @@ try:
     cupy = cp
 except ImportError:
     gpu_enable = False
+    cupy = None
 
 
 # 返回参数x的对应模块，x为Variable或ndarray类型(numpy或cupy)
@@ -19,6 +20,8 @@ def get_array_module(x):
         x = x.data
 
     if not gpu_enable:
+        return np
+    if isinstance(x, list):
         return np
     xp = cp.get_array_module(x)
     return xp
@@ -42,5 +45,5 @@ def as_cupy(x):
         x = x.data
 
     if not gpu_enable:
-        raise Exception('Cupy cannot be loaded. Install Cupy!')
+        raise RuntimeError('cupy 未安装，无法转换到 GPU。请执行 pip install cupy-cuda12x（按 CUDA 版本选择）。')
     return cp.asarray(x)

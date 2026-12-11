@@ -1,17 +1,24 @@
-from typing import Any
 import numpy as np
-from numpy import float32
+
 try:
     import Image
 except ImportError:
     from PIL import Image
+
 from eustoma.utils import pair
+
+# Pillow 9.1 起引入 Image.Resampling 枚举；Pillow 10 移除了 Image.BILINEAR
+# 等模块级常量。这里统一取 BILINEAR 数值，兼容新旧版本。
+if hasattr(Image, 'Resampling'):
+    _BILINEAR = Image.Resampling.BILINEAR
+else:
+    _BILINEAR = Image.BILINEAR
 
 class Compose:
     '''
     一系列的transforms
     '''
-    def __init__(self, transforms=[]):
+    def __init__(self, transforms=None):
         self.transforms = transforms
     
     def __call__(self, img):
@@ -41,10 +48,10 @@ class Resize:
     '''
     改变图片大小
     '''
-    def __init__(self, size, mode=Image.BILINEAR):
+    def __init__(self, size, mode=_BILINEAR):
         self.size = pair(size)
-        size.mode = mode
-    
+        self.mode = mode
+
     def __call__(self, img):
         return img.resize(self.size, self.mode)
 
@@ -78,11 +85,16 @@ class ToArray:
             return img
         if isinstance(img, Image.Image):
             img = np.asarray(img)
-            img = img.transpose(2, 0, 1)
+            if img.ndim == 2:
+                # 灰度图 (H, W) -> 增加通道轴 (1, H, W)
+                img = img[np.newaxis, :, :]
+            else:
+                img = img.transpose(2, 0, 1)  # (H, W, C) -> (C, H, W)
             img = img.astype(self.dtype)
             return img
         else:
-            raise TypeError
+            raise TypeError('ToArray 只接受 PIL.Image 或 numpy.ndarray，'
+                            '实际类型：{}'.format(type(img)))
 
 
 class ToPIL:
@@ -92,7 +104,16 @@ class ToPIL:
 
 
 class RandomHorizontalFlip:
-    pass
+    '''
+    以概率 p 对图片做水平翻转（数据增强）
+    '''
+    def __init__(self, p=0.5):
+        self.p = p
+
+    def __call__(self, img):
+        if np.random.rand() < self.p:
+            return img.transpose(Image.FLIP_LEFT_RIGHT)
+        return img
 
 
 class Normalize:
@@ -104,13 +125,14 @@ class Normalize:
         mean, std = self.mean, self.std
         
         if not np.isscalar(mean):
+            # 逐通道归一化：mean 长度 = 通道数，reshape 成 (C, 1, 1, ...) 广播
             mshape = [1] * array.ndim
-            mshape[0] = len(array) if len(self.mean) == 1 else len(self.mean)
-            mean = np.array(self.mean, dtype=array.dtype).reshape(*mshape)
+            mshape[0] = len(mean)
+            mean = np.array(mean, dtype=array.dtype).reshape(*mshape)
         if not np.isscalar(std):
             rshape = [1] * array.ndim
-            rshape[0] = len(array) if len(self.std) == 1 else len(self.std)
-            std = np.array(self.std, dtype=array.dtype).reshape(*rshape)
+            rshape[0] = len(std)
+            std = np.array(std, dtype=array.dtype).reshape(*rshape)
         return (array - mean) / std
 
 
@@ -133,6 +155,6 @@ ToFloat = AsType
 
 
 class ToInt(AsType):
-    def __init__(self, dtype=np.int_):
+    def __init__(self, dtype=np.int32):
         self.dtype = dtype
     

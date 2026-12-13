@@ -82,6 +82,9 @@ class Linear(Layer):
             self.in_size = x.shape[1]
             xp = cuda.get_array_module(x)
             self._init_W(xp)
+            # bias 在 __init__ 里是 numpy 建的；惰性初始化时把它同步到输入设备
+            if self.b is not None:
+                self.b.data = xp.asarray(self.b.data)
         y = F.linear(x, self.W, self.b)
         return y
 
@@ -116,6 +119,9 @@ class Conv2d(Layer):
             self.in_channels = x.shape[1]
             xp = cuda.get_array_module(x)
             self._init_W(xp)
+            # bias 在 __init__ 里是 numpy 建的；惰性初始化时把它同步到输入设备
+            if self.b is not None:
+                self.b.data = xp.asarray(self.b.data)
         y = Conv.conv2d(x, self.W, self.b, self.stride, self.pad)
         return y
 

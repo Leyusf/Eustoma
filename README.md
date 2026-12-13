@@ -48,7 +48,7 @@ pip install -e .
 # 可选依赖
 pip install matplotlib        # 数据集可视化
 pip install Pillow graphviz   # 图像 transform 与计算图渲染
-pip install cupy-cuda12x     # GPU 后端（按你的 CUDA 版本选择）
+pip install "cupy-cuda12x[ctk]"  # GPU 后端（[ctk] 带 JIT 编译所需头文件，按 CUDA 版本选择）
 ```
 
 ## 5 分钟上手
@@ -91,7 +91,7 @@ Eustoma/
 │   ├── config.py            # 全局配置（训练模式/梯度开关）
 │   └── evaluate.py          # accuracy 等评估函数
 ├── tests/                   # 87 个测试（gradcheck/算子/层/优化器/...）
-├── examples/                # 8 个可运行教学示例
+├── examples/                # 9 个可运行教学示例
 │   ├── ex01_autograd.py     # 自动微分与高阶导数
 │   ├── ex02_spiral_mlp.py   # 螺旋数据集分类
 │   ├── ex03_sin_rnn.py      # RNN 拟合正弦曲线
@@ -99,7 +99,8 @@ Eustoma/
 │   ├── ex05_vgg16_inference.py  # 加载预训练 VGG16 推理
 │   ├── ex06_gradcheck.py    # 数值梯度校验
 │   ├── ex07_save_load.py    # 权重持久化
-│   └── ex08_dot_graph.py    # 计算图可视化
+│   ├── ex08_dot_graph.py    # 计算图可视化
+│   └── ex09_gpu_demo.py     # GPU 训练演示（CuPy 后端）
 ├── docs/                    # 分章教学文档（推荐阅读顺序 00→12）
 └── pretrain/                # 预训练权重（MLP.npz / VGG16.npz）
 ```
@@ -155,7 +156,10 @@ python tests/test_rnn.py             # 循环网络 9 项
 - concat/stack 不支持 axis 参数且反向切片错误；平均池化反向核宽高变量命名颠倒
 - 标量无法创建 Variable；None 被转成 object 数组
 - SGD 变量名拼写 momentua；CIFAR10 标签拼写 ariplane；CIFAR100 精细标签缺失
+- GPU 路径三处（RTX 4080 实测发现）：as_variable 对 CuPy 数组隐式转 numpy 崩溃、
+  Linear/Conv2d 的 bias 惰性初始化时设备不同步、Variable.to 不搬梯度
 
+87 项测试全绿；8 个示例全部跑通；CPU/GPU 前向结果最大误差 1.1e-16（RTX 4080 实测）。
 完整细节见各文档与 git 历史。
 
 ## 许可与致谢

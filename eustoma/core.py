@@ -28,7 +28,9 @@ def as_variable(x):
         return x
     if x is None:
         return Variable(None)
-    return Variable(np.array(x))
+    # 直接交给 Variable.__init__：它已支持标量 / list / tuple / ndarray（numpy 与 cupy）。
+    # 不能在这里 np.array(x)——cupy 数组禁止隐式转 numpy（GPU 模式下会 TypeError）。
+    return Variable(x)
 
 
 class Variable:
@@ -162,10 +164,22 @@ class Variable:
         return eustoma.functions.sum(self, axis, keepdims)
 
     def to(self, device):
-        if self.data is not None and device == 'cpu':
-            self.data = eustoma.cuda.as_numpy(self.data)
-        elif self.data is not None and device == 'cuda':
-            self.data = eustoma.cuda.as_cupy(self.data)
+        """把 data 与 grad 一起搬运到指定设备（'cpu' / 'cuda'，也接受 'gpu'）。
+
+        data 为 None（惰性初始化未触发）时跳过；grad 一并搬，保证反向传播设备一致。
+        """
+        if device not in ('cpu', 'cuda', 'gpu'):
+            raise TypeError('{} is not supported'.format(device))
+        if self.data is not None:
+            if device in ('cuda', 'gpu'):
+                self.data = eustoma.cuda.as_cupy(self.data)
+            else:
+                self.data = eustoma.cuda.as_numpy(self.data)
+        if self.grad is not None:
+            if device in ('cuda', 'gpu'):
+                self.grad = eustoma.cuda.as_cupy(self.grad)
+            else:
+                self.grad = eustoma.cuda.as_numpy(self.grad)
         return self
 
     def unchain(self):

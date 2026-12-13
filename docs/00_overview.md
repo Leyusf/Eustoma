@@ -142,7 +142,7 @@ Variable 和 Function 只认识 NumPy，不知道什么是「层」「模型」�
 3. **第 06-07 章**（数据与训练）：读 dataloaders.py、datasets.py、optimizers.py，跑 ex04（MNIST）
 4. **第 08 章**（卷积）：读 functions_conv.py，跑 ex05（VGG16 推理）
 5. **第 09 章**（循环网络）：读 layers.py 的 RNN 部分，跑 ex03（正弦拟合）
-6. **第 10-11 章**（后端与工程）：读 cuda.py、utils.py，跑 ex07/ex08
+6. **第 10-11 章**（后端与工程）：读 cuda.py、utils.py，跑 ex07/ex08、ex09（GPU 演示）
 7. **第 12 章**：做练习，把框架改造成你自己的
 
 ## 0.8 验证环境可用

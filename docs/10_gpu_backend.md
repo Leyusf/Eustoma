@@ -7,8 +7,8 @@
 ```python
 # 这份代码在 CPU 和 GPU 上都能跑，一行不改：
 model = MLP((1000, 10))
-train_loader = DataLoader(train_set, batch_size=100)      # CPU
-train_loader.to('cuda')          # 或：eustoma.gpu_enable() 全局切换
+train_loader = DataLoader(train_set, batch_size=100, device='cuda')   # 数据批直接转 CuPy
+model.to('cuda')                                                        # 参数转 GPU
 ...训练循环原样...
 ```
 
@@ -18,19 +18,23 @@ NumPy 与 CuPy API 高度同源（CuPy 就是 GPU 版 NumPy），所以同一个
 ## 10.2 cuda.py：三十行的后端层
 
 ```python
-gpu_enable = False                    # 全局开关
+gpu_enable = True                     # 全局开关：装好 CuPy 自动保持 True
 try:
-    import cupy as _cupy
-    gpu_enable = True                  # 装了就默认开（dezero 风格）
+    import cupy as cp
+    cupy = cp
 except ImportError:
-    _cupy = None                       # 没装就保持 CPU（修复：原来这里会 NameError）
+    gpu_enable = False
+    cupy = None                        # 没装就退回 CPU（修复：原来这里会 NameError）
 
 def get_array_module(x):
-    if isinstance(x, eustoma.Variable): x = x.data   # 剥壳
-    if isinstance(x, list): return np                # 列表→CPU
-    if not gpu_enable: return np
-    xp = cuda.cupy.get_array_module(x)   # 数据在哪个设备，算子就在哪个设备
-    return xp.get_array_module(x) if xp else np
+    if isinstance(x, eustoma.Variable):
+        x = x.data                     # 剥壳
+    if not gpu_enable:
+        return np
+    if isinstance(x, list):
+        return np                      # 列表→CPU
+    xp = cp.get_array_module(x)        # 数据在哪个设备，算子就在哪个设备
+    return xp
 
 def as_numpy(x): return cuda.cupy.asnumpy(x) if isinstance(x, cuda.cupy.ndarray) else x
 def as_cupy(x):  return cuda.cupy.asarray(x) if gpu_enable else x
@@ -98,22 +102,51 @@ GPU 编程的核心思想在此一览无余：**一个线程一个输出元素�
 与 CPU 版的「循环+切片」是完全对偶的写法。col2im 同理（_col2im_gpu，functions_conv.py:416），
 因为反向传播里同一个原图像素可能被多个窗口累加，GPU 版要处理写冲突。
 
-## 10.5 gpu_enable 与设备迁移流程
+## 10.5 开关与设备迁移：三条规则
+
+**规则一：`cuda.gpu_enable` 是布尔开关，不是函数。** 装好 CuPy 后 import 成功自动为 `True`，
+无 CuPy 时置 `False`（cuda.py:5）。手动切换直接赋值：
 
 ```python
 import eustoma
-eustoma.gpu_enable()          # ① 开 GPU（无 CuPy 时报错并提示安装）
-
-train_loader.to('cuda')      # ② 数据批次转 CuPy
-model.to('cuda')             # ③ 参数转 GPU
-# 之后训练循环原样
+eustoma.cuda.gpu_enable = True     # 开关是模块级 bool，赋值即可（无 CuPy 时这行没用）
 ```
 
-`Variable.to(device)` / `Layer.to(device)` 递归把 data（和 grad）用 as_cupy/as_numpy 搬运。
-注意顺序：先 to('cuda') 再训练，中途切换会留下「参数在 A 设备、数据在 B 设备」的烂摊子。
+**规则二：数据与参数各有各的上 GPU 姿势。** 数据走 DataLoader 的 `device` 参数，
+参数走 `model.to('cuda')`：
 
+```python
+model = nn.MLP([784, 1000, 10])
+loader = DataLoader(train_set, batch_size=100, device='cuda')   # ① 数据批转 CuPy
+model.to('cuda')                                                 # ② 参数转 GPU
+# ③ 训练循环一行不改
+for x, t in loader:
+    y = model(x)
+    loss = F.softmax_cross_entropy(y, t)
+    ...
+```
+
+`Variable.to(device)` 会把 data **和 grad** 一起搬（core.py:166，修复前只搬 data，
+训练中途切设备梯度会留在旧设备）；`Layer.to(device)` 遍历 `_params` 逐个调用（layers.py:49）。
+惰性初始化的层（Linear/Conv2d 没给 in_size）会在首次 forward 时按输入设备生成权重和 bias。
+
+**规则三：先 to('cuda') 再训练。** 中途切换会留下「参数在 A 设备、数据在 B 设备」的烂摊子。
 DataLoader 的 device='cuda' 在无 CuPy 时会抛友好错误（dataloaders.py 已修复：
 原实现直接访问不存在的 cuda.cupy 属性，报莫名其妙的 AttributeError）。
+
+**实测记录（2026-12，RTX 4080 + cupy-cuda12x 14.2.0）**：
+
+1. 安装必须带 `[ctk]`：`pip install "cupy-cuda12x[ctk]"`。不带会报
+   `RuntimeError: Failed to find CUDA headers`——cupy 首次计算要 JIT 编译 kernel，
+   纯 pip 包不带 CUDA 头文件。import 时的 `CUDA path could not be detected` UserWarning 无害。
+2. 本次实测揪出 3 个 GPU 专属 bug（CPU 路径全部碰巧能跑）：
+   - `as_variable` 原来 `np.array(x)`：cupy 数组禁止隐式转 numpy，GPU 反向传播直接 TypeError；
+     现改为直接 `Variable(x)`（core.py:25）。
+   - Linear/Conv2d 的 bias 在 `__init__` 用 numpy 建：GPU 下 `cupy += numpy` 报 Unsupported type；
+     现在惰性初始化时用 `xp.asarray` 同步设备（nn.py:85）。
+   - `Variable.to` 原来只搬 data 不搬 grad（见规则二）。
+3. 实测性能：2048×2048 GEMM 约 17 TFLOPS（cuBLAS）；50 步小 MLP 训练 0.12 s；
+   CPU/GPU 前向结果 max diff = 1.1e-16，数值一致。
 
 ## 10.6 为什么用 CuPy 而不是直接 CUDA C？
 
@@ -150,6 +183,10 @@ if eustoma.cuda.gpu_enable:      # 有 CuPy 的环境才会走进来
 - get_array_module 对 Variable 会剥 .data；对 list 返回 np（标签类输入的处理）
 - 写新算子时忘记 xp 抽象、直接 import numpy：CPU 能跑，GPU 一跑就错
 - 反向传播中创建的中间量也要用 xp（如 one-hot 的 np.eye 要换成 xp.eye）
+- `eustoma.gpu_enable` 不存在：开关是 `eustoma.cuda.gpu_enable`（bool），赋值切换
+- 给标量套 Variable 时不要 `np.array(x)` 再包一层——cupy 数组会拒绝隐式转 numpy
+  （as_variable 已修复这个坑，自己写新算子时同样注意）
+- `pip install cupy-cuda12x` 记得带 `[ctk]`，否则第一次计算才报缺 CUDA headers
 
 ## 本章小结
 

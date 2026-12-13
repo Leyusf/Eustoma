@@ -158,8 +158,10 @@ python tests/test_rnn.py             # 循环网络 9 项
 - SGD 变量名拼写 momentua；CIFAR10 标签拼写 ariplane；CIFAR100 精细标签缺失
 - GPU 路径三处（RTX 4080 实测发现）：as_variable 对 CuPy 数组隐式转 numpy 崩溃、
   Linear/Conv2d 的 bias 惰性初始化时设备不同步、Variable.to 不搬梯度
+- DataLoader 默认 device 改为自动选择（device=None）：装好 CuPy 即用 GPU，
+  与 `cuda.gpu_enable` 默认开启的「默认用 GPU」设计一致
 
-87 项测试全绿；8 个示例全部跑通；CPU/GPU 前向结果最大误差 1.1e-16（RTX 4080 实测）。
+87 项测试全绿；9 个示例全部跑通（ex04 MNIST 测试集 96.9%）；CPU/GPU 前向结果最大误差 1.1e-16（RTX 4080 实测）。
 完整细节见各文档与 git 历史。
 
 ## 许可与致谢

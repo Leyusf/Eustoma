@@ -40,9 +40,10 @@ class Dataset:
 
 ```python
 class DataLoader:
-    def __init__(self, dataset, batch_size, shuffle=True, device='cpu'):
+    def __init__(self, dataset, batch_size, shuffle=True, device=None):
         self.dataset, self.batch_size = dataset, batch_size
-        self.shuffle, self.device = shuffle, device
+        self.shuffle = shuffle
+        self.to(device)                    # None=自动：装好 CuPy 就用 GPU
         self.max_iter = math.ceil(len(dataset) / batch_size)   # 批次数
         self.reset()
 
@@ -63,7 +64,9 @@ class DataLoader:
 ```
 
 注意返回的 x 已经包成 Variable（模型入口直接可用）、t 保持 ndarray（标签不需要梯度）。
-`device='cuda'` 时用 CuPy 数组，梯度反向时自动落在 GPU（第 10 章）。
+`device='cuda'` 时用 CuPy 数组，梯度反向时自动落在 GPU（第 10 章）；
+`device` 默认 `None` = 自动选择：装好 CuPy 就用 GPU，与 `cuda.gpu_enable` 默认开启的
+「默认用 GPU」设计一致（也可随时 `loader.to('cpu')` 切回）。
 `__len__` 返回批次数，`__iter__` 先 reset 再返回 self——每轮 epoch 重新打乱。
 
 ## 6.4 图像 transform 链（transforms.py）

@@ -7,8 +7,8 @@
 ```python
 # 这份代码在 CPU 和 GPU 上都能跑，一行不改：
 model = MLP((1000, 10))
-train_loader = DataLoader(train_set, batch_size=100, device='cuda')   # 数据批直接转 CuPy
-model.to('cuda')                                                        # 参数转 GPU
+train_loader = DataLoader(train_set, batch_size=100)   # 不传 device=自动：装好 CuPy 即 GPU
+model.to('cuda')                                       # 参数转 GPU
 ...训练循环原样...
 ```
 
@@ -112,13 +112,14 @@ import eustoma
 eustoma.cuda.gpu_enable = True     # 开关是模块级 bool，赋值即可（无 CuPy 时这行没用）
 ```
 
-**规则二：数据与参数各有各的上 GPU 姿势。** 数据走 DataLoader 的 `device` 参数，
+**规则二：数据与参数各有各的上 GPU 姿势。** 数据走 DataLoader 的 `device` 参数
+（默认 `None` = 自动：装好 CuPy 即 GPU；也可随时 `loader.to('cuda')` / `loader.to('cpu')` 切换），
 参数走 `model.to('cuda')`：
 
 ```python
 model = nn.MLP([784, 1000, 10])
-loader = DataLoader(train_set, batch_size=100, device='cuda')   # ① 数据批转 CuPy
-model.to('cuda')                                                 # ② 参数转 GPU
+loader = DataLoader(train_set, batch_size=100)      # ① 默认自动：有 CuPy 就用 GPU
+model.to('cuda')                                    # ② 参数转 GPU
 # ③ 训练循环一行不改
 for x, t in loader:
     y = model(x)
@@ -129,6 +130,8 @@ for x, t in loader:
 `Variable.to(device)` 会把 data **和 grad** 一起搬（core.py:166，修复前只搬 data，
 训练中途切设备梯度会留在旧设备）；`Layer.to(device)` 遍历 `_params` 逐个调用（layers.py:49）。
 惰性初始化的层（Linear/Conv2d 没给 in_size）会在首次 forward 时按输入设备生成权重和 bias。
+`DataLoader.to(device)`（dataloaders.py:58）接受 `'cpu'`/`'cuda'`/`None`；`None` 表示自动——
+这正对应 `cuda.gpu_enable` 默认 `True` 的「默认用 GPU」设计：后端开关默认开，数据管道默认跟随。
 
 **规则三：先 to('cuda') 再训练。** 中途切换会留下「参数在 A 设备、数据在 B 设备」的烂摊子。
 DataLoader 的 device='cuda' 在无 CuPy 时会抛友好错误（dataloaders.py 已修复：

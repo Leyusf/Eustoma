@@ -4,7 +4,7 @@ import numpy as np
 
 
 class DataLoader:
-    def __init__(self, dataset, batch_size, shuffle=True, device='cpu'):
+    def __init__(self, dataset, batch_size, shuffle=True, device=None):
         self.dataset = dataset
         self.batch_size = batch_size
         self.shuffle = shuffle
@@ -56,6 +56,10 @@ class DataLoader:
         return self.__next__()
 
     def to(self, device):
+        # device=None 表示自动选择：装好 CuPy 就用 GPU，否则 CPU。
+        # 与 cuda.gpu_enable 默认 True 的「默认用 GPU」设计保持一致。
+        if device is None:
+            device = 'cuda' if cuda.gpu_enable else 'cpu'
         if device == 'cpu' or device == 'cuda':
             self.device = device
         else:
@@ -63,7 +67,7 @@ class DataLoader:
 
 
 class SeqDataLoader(DataLoader):
-    def __init__(self, dataset, batch_size, device='cpu'):
+    def __init__(self, dataset, batch_size, device=None):
         super().__init__(dataset=dataset, batch_size=batch_size, shuffle=False,
                          device=device)
 
